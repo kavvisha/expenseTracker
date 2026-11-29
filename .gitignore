@@ -1,0 +1,19 @@
+*.iml
+.gradle/
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.jks
+*.keystore
+bug-relay/node_modules/
+bug-relay/.wrangler/
+bug-relay/.dev.vars
+
+# Design inputs (not part of the app)
+/UI redesign request.zip
+/.ui-reference/

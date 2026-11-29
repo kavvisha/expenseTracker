@@ -1,0 +1,9 @@
+{
+  "name": "sms-expense-bug-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/index.test.js",
+    "deploy": "npx wrangler@4 deploy"
+  }
+}

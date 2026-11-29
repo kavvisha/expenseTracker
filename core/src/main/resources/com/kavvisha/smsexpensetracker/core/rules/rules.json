@@ -1,0 +1,239 @@
+{
+  "$comment": "Parsing & classification rules. Edit this file (or load an override JSON from Settings) to add a bank or fix a template without code changes. Patterns are JavaScript regular expressions matched case-insensitively against the SMS body with all whitespace runs collapsed to one space. Macros: {AMT} amount, {CUR} currency, {BAL} balance, {ACCT} masked account/card number. Named groups the engine understands: amount (required), currency, merchant, account, balance, dir.",
+  "version": 2,
+  "duplicateWindowMinutes": 15,
+  "refundLookbackDays": 60,
+
+  "banks": [
+    { "id": "ntb", "name": "Nations Trust Bank", "short": "NTB", "senders": ["NationsSMS", "Nations SMS"] },
+    { "id": "sampath", "name": "Sampath Bank", "short": "Sampath", "senders": ["SAMPATHTXN", "8822"] },
+    { "id": "hnb", "name": "Hatton National Bank", "short": "HNB", "senders": ["HNB"] }
+  ],
+
+  "cardBrands": [
+    { "prefix": "^3[47]", "name": "Amex" },
+    { "prefix": "^3[068]", "name": "Diners" },
+    { "prefix": "^4", "name": "Visa" },
+    { "prefix": "^(5[1-5]|2[2-7])", "name": "Mastercard" },
+    { "prefix": "^62", "name": "UnionPay" }
+  ],
+
+  "rules": [
+    {
+      "id": "ntb_card_approved",
+      "bank": "ntb",
+      "accountKind": "card",
+      "direction": "out",
+      "patterns": [
+        "Transaction Approved on your Card {ACCT} for {CUR} ?{AMT} at (?<merchant>.+?) Available Bal(?:ance)? (?:LKR|Rs\\.?) ?{BAL}"
+      ]
+    },
+    {
+      "id": "ntb_card_reversal",
+      "bank": "ntb",
+      "accountKind": "card",
+      "direction": "in",
+      "patterns": [
+        "Transaction Reversal Accepted on your Card {ACCT} for {CUR} ?{AMT} at (?<merchant>.+?) Available Bal(?:ance)? (?:LKR|Rs\\.?) ?{BAL}"
+      ]
+    },
+    {
+      "id": "ntb_debit_pos",
+      "bank": "ntb",
+      "accountKind": "account",
+      "direction": "out",
+      "directionRules": [{ "merchant": "^POS Reversal", "direction": "in" }],
+      "merchantCleanup": ["^POS Reversal Transaction\\s*[-:]?\\s*"],
+      "patterns": [
+        "A TRANSACTION of {CUR} ?{AMT} was approved on your A/C No\\.? ?{ACCT} at (?<merchant>.+?)\\.? Current Bal(?:ance)? (?:LKR|Rs\\.?) ?{BAL}"
+      ]
+    },
+    {
+      "id": "ntb_account",
+      "bank": "ntb",
+      "accountKind": "account",
+      "direction": "out",
+      "directionMap": { "dr": "out", "cr": "in" },
+      "directionRules": [
+        { "merchant": "salary|allowance|interest|deposit|inward|refund|cash advance cr|\\bcr\\b", "direction": "in" }
+      ],
+      "fallbackCategory": "shopping_other",
+      "patterns": [
+        "^(?<merchant>.+?) was performed on your Account No\\.? ?{ACCT} for {CUR} ?{AMT}(?: ?\\(?(?<dir>DR|CR)\\b\\)?)?"
+      ]
+    },
+    {
+      "id": "ntb_card_payment",
+      "bank": "ntb",
+      "accountKind": "card",
+      "direction": "in",
+      "defaultMerchant": "Card payment received",
+      "patterns": [
+        "Thank you for your payment of {CUR} ?{AMT} made to (?:your )?(?:Nations )?(?:Credit )?Card(?: (?:No\\.?|Number|ending(?: with)?|ending in) ?:?)? ?{ACCT}?"
+      ]
+    },
+    {
+      "id": "ntb_transfer_confirm",
+      "bank": "ntb",
+      "accountKind": "account",
+      "direction": "out",
+      "defaultMerchant": "Fund transfer",
+      "fallbackCategory": "transfers_out",
+      "confirmationOf": { "rules": ["ntb_account"], "windowMinutes": 30 },
+      "patterns": [
+        "Funds successfully transferred!?.*? for {CUR} ?{AMT}",
+        "bill Payment made from .*? to (?<merchant>.+?) for {CUR} ?{AMT}"
+      ]
+    },
+    {
+      "id": "sampath_account",
+      "bank": "sampath",
+      "accountKind": "account",
+      "direction": "out",
+      "directionMap": { "debited from": "out", "credited to": "in" },
+      "fallbackCategory": "transfers_out",
+      "fallbackOverrides": [{ "merchant": "^(POS|eCom)\\b", "category": "shopping_other" }],
+      "defaultMerchant": "Sampath transaction",
+      "patterns": [
+        "{CUR} ?{AMT} (?<dir>debited from|credited to) A/?C ?{ACCT} ?(?<merchant>.*?) ?(?:\\d{1,2}/\\d{1,2}/\\d{2,4} \\d{1,2}:\\d{2}(?::\\d{2})?)? ?-? ?(?:To|For) Inq"
+      ]
+    },
+    {
+      "id": "hnb_debit",
+      "bank": "hnb",
+      "accountKind": "account",
+      "direction": "out",
+      "fallbackCategory": "transfers_out",
+      "defaultMerchant": "HNB debit",
+      "patterns": [
+        "A Transaction for {CUR} ?{AMT} has been debit ?ed to Ac(?:count)? No ?:? ?{ACCT} on .*?Remarks ?: ?(?<merchant>.*?) ?\\. ?Bal(?:ance)?\\b(?: ?:)? ?(?:Avl\\.? ?)?(?:LKR|Rs\\.?)? ?{BAL}?"
+      ]
+    },
+    {
+      "id": "hnb_generic",
+      "bank": "hnb",
+      "accountKind": "account",
+      "direction": "out",
+      "directionMap": { "debited": "out", "credited": "in" },
+      "fallbackCategory": "transfers_out",
+      "defaultMerchant": "HNB transaction",
+      "patterns": [
+        "{CUR} ?{AMT} (?<dir>debited|credited) (?:to|from) Ac(?:count)?(?: No)? ?:? ?{ACCT}.*?Reason ?: ?(?<merchant>.*?) ?\\.? ?Bal(?:ance)?\\b(?: ?:)? ?(?:Avl\\.? ?)?(?:LKR|Rs\\.?)? ?{BAL}?"
+      ]
+    }
+  ],
+
+  "ignore": [
+    { "id": "ignore_otp", "reason": "otp", "pattern": "One Time Password|\\bOTP\\b|Trx Attempted|verification code" },
+    { "id": "ignore_declined", "reason": "declined", "pattern": "declined|unsuccessful|was not successful|\\bfailed\\b" },
+    { "id": "ignore_bill_reminder", "reason": "bill_reminder", "pattern": "(?:\\bCEB\\b|\\bSLT\\b|electricity|telecom).*(?:\\bbill\\b|\\bdue\\b|reminder)|bill (?:is )?due|payment reminder|\\breminder\\b" },
+    { "id": "ignore_loyalty", "reason": "loyalty", "pattern": "\\bpoints?\\b|loyalty|rewards?\\b" },
+    { "id": "ignore_balance_ad", "reason": "balance_enquiry_ad", "pattern": "balance enquir|bal(?:ance)? inq|check your (?:account )?balance|dial \\*|#\\d+#" },
+    { "id": "ignore_promo", "reason": "promo", "pattern": "\\boffers?\\b|discount|% ?off\\b|cashback|cash back|promo|\\bwin\\b|exclusive|hurry|T&C|terms (?:and|&) conditions|valid (?:till|until|from)|instalment plan|apply now|download|www\\.|https?://" }
+  ],
+
+  "classification": [
+    { "id": "card_payment_alert", "rules": ["ntb_card_payment"], "status": "excluded", "reason": "card_payment" },
+    { "id": "card_payment_text", "merchant": "Nations Cards|CREDIT CARD SI PAYMENTS?|C/Card Payment|Credit Card Payment|\\bCard Payment\\b", "status": "excluded", "reason": "card_payment" },
+    { "id": "own_transfer", "merchant": "Own Account Fund Transfer|Own A/?C(?:count)? (?:Fund )?Transfer|Dr\\.? ?Tran for funding A/?C|for funding A/?C", "status": "excluded", "reason": "own_transfer" },
+    { "id": "cash_advance", "merchant": "Cash advance", "status": "excluded", "reason": "cash_advance" },
+    { "id": "card_reversal", "rules": ["ntb_card_reversal"], "status": "refund", "reason": "card_reversal" },
+    { "id": "atm_charge_refund", "direction": "in", "merchant": "OTHER BANK ATM CHARG", "status": "refund", "reason": "fee_reversal", "category": "bank_fees" },
+    { "id": "reversal", "direction": "in", "merchant": "POS Reversal|Rev of POS|CEFTS.*REVERSAL|POS/REV|eCom/REV|\\bREV\\b|Reversal", "status": "refund", "reason": "reversal" },
+    { "id": "income", "direction": "in", "status": "excluded", "reason": "income" },
+    { "id": "spending", "direction": "out", "status": "counted" }
+  ],
+
+  "categories": [
+    {
+      "$comment": "Group not_spending: shown but never counted in totals. Paying off a credit card from the bank account would otherwise count the card's purchases twice.",
+      "id": "credit_card_payment", "name": "Credit card payment", "group": "not_spending",
+      "keywords": ["CARD SETTLEMENT", "\\bCC (?:PAYMENT|PMT|SETTLEMENT|REPAYMENT)\\b", "CREDIT CARD (?:PAYMENT|PMT|SETTLEMENT|REPAYMENT|BILL)"]
+    },
+    {
+      "id": "groceries", "name": "Groceries & supermarkets", "group": "everyday",
+      "keywords": ["KEELLS", "CARGILLS", "FOOD ?CITY", "\\bSPAR\\b", "GLOMARK", "ARPICO", "CARAVAN FRESH", "LAUGFS SUNUP", "SUNUP", "SATHOSA", "SUPER ?MARKET", "SUPER ?CENTRE", "LAUGFS SUPER", "\\bLAFS\\b", "HEALTHY LIFE", "\\bMARKET\\b", "GROCERY", "GROCERIES"]
+    },
+    {
+      "id": "restaurants", "name": "Restaurants & food delivery", "group": "everyday",
+      "keywords": ["UBER ?EATS", "PICKME ?FOOD", "PIZZA ?HUT", "\\bKFC\\b", "DOMINO", "SUBWAY", "STREET BURGER", "MCDONALD", "BURGER KING", "NANDO", "TACO BELL", "PILAWOOS", "DINEMORE", "CHINESE DRAGON", "SHANMUGA", "RESTAURANT", "\\bGRILL\\b", "\\bBBQ\\b", "BISTRO", "KITCHEN", "\\bKOTTU\\b", "BIRIYANI|BIRYANI", "FOODPANDA", "\\bEATS\\b"]
+    },
+    {
+      "id": "bakeries_cafes", "name": "Bakeries, cafés & snacks", "group": "everyday",
+      "keywords": ["PERERA (?:&|AND) SONS", "\\bP ?& ?S\\b", "DUTCH LANKA", "BARISTA", "JAVA LOUNGE", "SEN SAAL", "\\bCAFE\\b", "CAFÉ", "COFFEE", "BAKERY", "BAKE ?HOUSE", "BAKERS", "STARBUCKS", "TEA AVENUE", "\\bTHE FAB\\b", "CAKE", "DONUT", "ICE ?CREAM", "ELEPHANT HOUSE", "\\bJUICE\\b"]
+    },
+    {
+      "id": "fuel", "name": "Fuel", "group": "everyday",
+      "keywords": ["\\bFUEL", "FILLING", "\\bIOC\\b", "CEYPETCO", "\\bCPC\\b", "SINOPEC", "\\bSHELL\\b", "PETROL", "UNITED PETROLEUM", "\\bRM PARKS\\b", "LITRO", "LAUGFS GAS"]
+    },
+    {
+      "id": "vehicle", "name": "Vehicle – service, parts, tolls, parking & licences", "group": "everyday",
+      "keywords": ["INTERCHANGE", "EXPRESSWAY", "\\bRDA\\b", "CAR ?PARK", "PARKING", "UNITED MOTORS", "\\bTYRES?\\b", "\\bTIRES?\\b", "MOTOR", "AUTOMOBILE", "\\bAUTO\\b", "SERVICE CENT(?:RE|ER)", "CAR WASH", "INSURANCE", "REVENUE LICEN", "EMISSION", "\\bDIMO\\b", "STAFFORD", "TOYOTA", "HONDA", "SUZUKI", "CARMART", "SPARE PARTS", "BATTERY"]
+    },
+    {
+      "id": "transport", "name": "Transport (rides, rentals)", "group": "everyday",
+      "keywords": ["\\bUBER\\b", "PICKME", "PICK ME", "KANGAROO CAB", "\\bTAXI\\b", "CAR RENTAL", "RENT A CAR", "RENT-A-CAR", "CASONS", "MALKEY", "RAILWAY", "\\bBUS\\b", "BUSSEAT"]
+    },
+    {
+      "id": "utilities", "name": "Utilities & telecom", "group": "everyday",
+      "keywords": ["DIALOG", "MOBITEL", "HUTCH", "\\bAIRTEL\\b", "\\bCEB\\b", "CEYLON ELECTRICITY", "\\bLECO\\b", "\\bWATER\\b", "NWSDB", "TELECOM", "\\bSLT\\b", "LANKA BELL", "PEO ?TV", "ELECTRICITY"]
+    },
+    {
+      "id": "software", "name": "Software, cloud & subscriptions", "group": "everyday",
+      "keywords": ["ANTHROPIC", "CLAUDE\\.AI", "OPENAI", "CHATGPT", "CLOUDFLARE", "CLOUDWAYS", "DIGITALOCEAN", "NAMECHEAP", "GOOGLE", "SPOTIFY", "\\bSTEAM(?:GAMES| ?POWERED)?\\b", "PAYPAL", "GITHUB", "MICROSOFT", "\\bMSFT\\b", "\\bAWS\\b", "AMAZON WEB", "APPLE\\.COM", "ITUNES", "NETFLIX", "YOUTUBE", "ADOBE", "NOTION", "\\bZOOM\\b", "JETBRAINS", "DROPBOX", "HOSTINGER", "GODADDY", "VERCEL", "HEROKU", "LINODE", "VULTR", "FIGMA", "CANVA"]
+    },
+    {
+      "id": "health", "name": "Health & medical", "group": "everyday",
+      "keywords": ["HOSPITAL", "PHARMACY", "PHARMA", "CHEMIST", "HEALTHGUARD", "HEALTH GUARD", "DURDANS", "ASIRI", "NAWALOKA", "HEMAS", "LANKA HOSPITALS", "\\bLABS?\\b", "LABORATOR", "CHANNEL(?:L)?ING", "OPTIC", "VISION CARE", "DENTAL", "MEDICAL", "MEDI ?CARE", "CLINIC", "OSU ?SALA", "\\bDOCTOR\\b"]
+    },
+    {
+      "id": "electronics", "name": "Shopping – electronics & tech", "group": "everyday",
+      "keywords": ["\\bABANS\\b", "SINGER", "SOFTLOGIC", "DAMRO", "ELECTRONIC", "COMPUTER", "LAPTOP", "\\bAPPLE\\b", "SAMSUNG", "XIAOMI", "HUAWEI", "NANOTEK", "REDLINE", "UNITY PLAZA", "MOBILE ?SHOP", "\\bGADGET", "\\bDELL\\b", "LENOVO"]
+    },
+    {
+      "id": "shopping_other", "name": "Shopping – clothing, home & other", "group": "everyday",
+      "keywords": ["\\bODEL\\b", "FASHION BUG", "NO ?LIMIT", "COOL PLANET", "HOUSE OF FASHION", "\\bDSI\\b", "\\bBATA\\b", "AMANTE", "DARAZ", "AMAZON", "ALIEXPRESS", "TEMU", "\\bIKEA\\b", "HARDWARE", "FURNITURE", "\\bBOOK", "SARASAVI", "VIJITHA YAPA", "CLOTHING", "TEXTILE", "\\bSALON\\b"]
+    },
+    {
+      "id": "travel", "name": "Travel & leisure", "group": "everyday",
+      "keywords": ["AIRLINE", "AIRWAYS", "AIR ?ASIA", "EMIRATES", "QATAR", "SRILANKAN", "FITS ?AIR", "INDIGO", "\\bHOTEL\\b", "RESORT", "BOOKING\\.COM", "AGODA", "AIRBNB", "EXPEDIA", "TRIP\\.COM", "DUTY ?FREE", "\\bDFS\\b", "TRAVEL", "\\bVILLA\\b", "SAFARI"]
+    },
+    {
+      "id": "entertainment", "name": "Entertainment & fitness", "group": "everyday",
+      "keywords": ["CINEMA", "SCOPE CINEMAS", "\\bPVR\\b", "CINEMAX", "MOVIE", "TICKET", "\\bGYM\\b", "FITNESS", "POWER ?WORLD", "SWIM", "\\bSPORTS?\\b", "\\bCLUB\\b", "CONCERT", "PLAYSTATION", "\\bXBOX\\b"]
+    },
+    {
+      "id": "bank_fees", "name": "Bank fees & charges", "group": "everyday",
+      "keywords": ["CHARG", "\\bFEES?\\b", "ANNUAL FEE", "\\bALERT", "WITHHOLDING TAX", "\\bWHT\\b", "STAMP DUTY", "COMMISSION", "LATE PAYMENT", "INTEREST CHARGE", "FINANCE CHARGE", "\\bLEVY\\b", "DEBIT TAX", "SERVICE CHARGE"]
+    },
+    {
+      "id": "cash", "name": "Cash withdrawals (ATM)", "group": "cash",
+      "keywords": ["\\bATM\\b", "CASH WITHDRAWAL", "CASH WDL", "\\bCWDL\\b", "WITHDRAWAL"]
+    },
+    {
+      "id": "loans", "name": "Loan repayments", "group": "loan",
+      "keywords": ["LOAN RECOVERY", "LOAN REPAYMENT", "\\bLOAN\\b", "LEASING", "\\bLEASE\\b", "INSTALLMENT", "INSTALMENT"]
+    },
+    {
+      "id": "transfers_out", "name": "Transfers out (other banks / people)", "group": "transfer",
+      "keywords": ["OTHER BANK TRANSFER", "CEFTS", "SLIPS", "WITHIN THE BANK TRANSFER", "\\bTFR\\b", "FUND TRANSFER", "TRANSFER", "\\bJUSTPAY\\b", "LANKAPAY", "\\bTO A/?C\\b"]
+    }
+  ],
+
+  "foreignFallbackCategory": "travel",
+  "defaultFallbackCategory": "shopping_other",
+
+  "fx": {
+    "$comment": "LKR per 1 unit of foreign currency. plausibleRates bound the rate implied by the drop in Available Bal; defaultRates are the last resort when no implied rate exists for that currency at all.",
+    "plausibleRates": {
+      "USD": [250, 420], "EUR": [260, 480], "GBP": [320, 560], "AUD": [150, 300], "SGD": [180, 330],
+      "INR": [2.8, 5.5], "CAD": [180, 320], "NZD": [140, 280], "CHF": [280, 500], "JPY": [1.5, 3.2],
+      "AED": [65, 120], "CNY": [35, 65], "MYR": [55, 100], "THB": [7, 13]
+    },
+    "defaultRates": {
+      "USD": 300, "EUR": 345, "GBP": 400, "AUD": 195, "SGD": 230,
+      "INR": 3.5, "CAD": 215, "NZD": 175, "CHF": 375, "JPY": 2.0,
+      "AED": 82, "CNY": 41, "MYR": 70, "THB": 9
+    }
+  }
+}
